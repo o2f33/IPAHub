@@ -1,0 +1,65 @@
+name: Build unsigned iOS IPA
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build IPA on macOS
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Validate project files
+        run: |
+          plutil -lint IPAHub.xcodeproj/project.pbxproj
+          test -f IPAHub.xcodeproj/xcshareddata/xcschemes/IPAHub.xcscheme
+
+      - name: Archive app without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild archive \
+            -project IPAHub.xcodeproj \
+            -scheme IPAHub \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/IPAHub.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH="$PWD/build/IPAHub.xcarchive/Products/Applications/IPAHub.app"
+          test -d "$APP_PATH"
+          test -f "$APP_PATH/Info.plist"
+          mkdir -p package/Payload
+          ditto "$APP_PATH" package/Payload/IPAHub.app
+          (cd package && /usr/bin/zip -qry "$GITHUB_WORKSPACE/IPAHub-unsigned.ipa" Payload)
+          /usr/bin/unzip -tq "$GITHUB_WORKSPACE/IPAHub-unsigned.ipa"
+          echo "IPA created: $GITHUB_WORKSPACE/IPAHub-unsigned.ipa"
+          plutil -extract CFBundleIdentifier raw "$APP_PATH/Info.plist"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPAHub-unsigned-ipa
+          path: IPAHub-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
